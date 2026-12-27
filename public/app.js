@@ -5,16 +5,18 @@ const PHASE_LABELS = {
   PLACEMENT_1: '第一輪放棋',
   PLACEMENT_2: '第二輪放棋',
   PLACEMENT_3: '第三輪放棋',
+  PLACEMENT_4: '第四輪放棋',
+  PIRATE_BOARDING: '海盜登船',
   PILOT_ACTION: '領航員調整',
-  PIRATE_ACTION: '海盜劫船',
+  PIRATE_ACTION: '海盜掠奪',
   FINISHED: '結算完成',
 };
 
 const GOODS_META = {
-  NUTMEG: { name: '肉豆蔻', color: '#8B5A2B', seats: [2, 3, 4], cargo: 24 },
-  SILK: { name: '絲綢', color: '#1D4E89', seats: [3, 4, 5], cargo: 30 },
-  GINSENG: { name: '人參', color: '#C9971A', seats: [1, 2, 3], cargo: 18 },
-  JADE: { name: '翡翠', color: '#1F7A5A', seats: [3, 4, 5, 5], cargo: 36 },
+  NUTMEG: { name: '豆蔻', shortName: '豆', color: '#8B5A2B', seats: [2, 3, 4], cargo: 24 },
+  SILK: { name: '絲綢', shortName: '綢', color: '#1D4E89', seats: [3, 4, 5], cargo: 30 },
+  GINSENG: { name: '人蔘', shortName: '蔘', color: '#C9971A', seats: [1, 2, 3], cargo: 18 },
+  JADE: { name: '翡翠', shortName: '玉', color: '#1F7A5A', seats: [3, 4, 5, 5], cargo: 36 },
 };
 const GOOD_IDS = Object.keys(GOODS_META);
 const PRICE_TRACK = [0, 5, 10, 20, 30];
@@ -394,13 +396,15 @@ function renderTurnBanner(view) {
     return;
   }
   const map = {
-    AUCTION: '請在右側暗標競標港務長。',
+    AUCTION: '請在右側暗標競標港務長（出價上限含未抵押股票可借額度）。',
     HARBOR_MASTER_SETUP: '你是港務長！請在右側挑選 3 艘船與起點（總和 9）。',
     PLACEMENT_1: '點擊棋盤亮起的空位，或拖曳上方人偶放上棋盤。',
     PLACEMENT_2: '點擊棋盤亮起的空位，或拖曳上方人偶放上棋盤。',
-    PLACEMENT_3: '最後一輪放棋！點擊亮起的空位或拖曳人偶。',
-    PILOT_ACTION: '你是領航員，請在右側調整船隻位置。',
-    PIRATE_ACTION: '你是海盜船長，請在右側決定劫船方向。',
+    PLACEMENT_3: '點擊棋盤亮起的空位，或拖曳上方人偶放上棋盤。',
+    PLACEMENT_4: '最後一輪放棋！點擊亮起的空位或拖曳人偶。',
+    PIRATE_BOARDING: '第 2 次擲骰有船停在 13 格，請決定免費登船或留守海盜船。',
+    PILOT_ACTION: '你是領航員，請在右側調整未進港船隻的位置。',
+    PIRATE_ACTION: '你是海盜船長，請逐艘決定被掠奪船隻進港口或修船廠。',
   };
   $('turnBannerTitle').textContent = `輪到你：${PHASE_LABELS[view.phase] || view.phase}`;
   $('turnBannerDesc').textContent = map[view.phase] || '';
@@ -516,7 +520,7 @@ function renderVisualBoard(view) {
         const g = GOODS_META[gid];
         const cur = pub.marketPrices[gid] || 0;
         return `<div class="market-col">
-          <div class="market-col-head" style="background:${g.color}">${g.name[0]}</div>
+          <div class="market-col-head" style="background:${g.color}">${g.shortName}</div>
           ${PRICE_TRACK.map((step) => {
             const active = cur === step;
             return `<div class="market-step ${active ? 'is-active' : ''}" style="${active ? `background:${g.color}` : ''}">${step}</div>`;
@@ -598,6 +602,24 @@ async function placeMeeple(slotId) {
   await submitMove({ type: 'PLACE', slotId });
 }
 
+function renderLoanControlsHtml(priv, myCash) {
+  if (!priv) return '';
+  const canBorrow = (priv.unmortgagedCount || 0) > 0;
+  const canRedeem = (priv.mortgagedCount || 0) > 0 && myCash >= 15;
+  if (!canBorrow && !canRedeem) return '';
+  return `<div class="action-btn-row" style="margin-top:8px;">
+    ${canBorrow ? `<button type="button" class="btn-secondary" id="loanBtn">抵押股票借 +₱12（可押 ${priv.unmortgagedCount} 張）</button>` : ''}
+    ${canRedeem ? `<button type="button" class="btn-secondary" id="redeemBtn">贖回股票 -₱15（已押 ${priv.mortgagedCount} 張）</button>` : ''}
+  </div>`;
+}
+
+function bindLoanControls() {
+  const loanBtn = $('loanBtn');
+  if (loanBtn) loanBtn.addEventListener('click', () => submitMove({ type: 'TAKE_LOAN' }));
+  const redeemBtn = $('redeemBtn');
+  if (redeemBtn) redeemBtn.addEventListener('click', () => submitMove({ type: 'REDEEM_LOAN' }));
+}
+
 function renderActionPanel(view) {
   const box = $('actionPanelContent');
   const pub = view.publicState;
@@ -612,29 +634,32 @@ function renderActionPanel(view) {
     return;
   }
 
-  const key = `${pub.round}:${pub.phase}:${view.isYourTurn}:${priv.myBid}:${pub.currentRound?.activePlayerId}`;
-  if (key === lastActionKey && pub.phase !== 'PLACEMENT_1' && pub.phase !== 'PLACEMENT_2' && pub.phase !== 'PLACEMENT_3') {
+  const mePub = pub.players.find((p) => p.playerId === priv.playerId);
+  const myCash = mePub?.cash ?? 0;
+  const loanHtml = renderLoanControlsHtml(priv, myCash);
+
+  const key = `${pub.round}:${pub.phase}:${view.isYourTurn}:${priv.myBid}:${pub.currentRound?.activePlayerId}:${myCash}:${priv.unmortgagedCount}:${priv.mortgagedCount}`;
+  if (key === lastActionKey && !pub.phase.startsWith('PLACEMENT_')) {
     return;
   }
   lastActionKey = key;
 
   if (pub.phase === 'AUCTION') {
     if (!view.isYourTurn) {
-      box.innerHTML = `<h2 class="section-heading">已完成競標</h2><p class="muted">你出價 ₱${priv.myBid ?? 0}，等待其他船長暗標（${pub.currentRound.bidCount} / ${pub.currentRound.totalPlayers}）。</p>`;
+      box.innerHTML = `<h2 class="section-heading">已完成競標</h2><p class="muted">你出價 ₱${priv.myBid ?? 0}，等待其他船長暗標（${pub.currentRound.bidCount} / ${pub.currentRound.totalPlayers}）。</p>${loanHtml}`;
+      bindLoanControls();
       return;
     }
     const maxBid = view.legalMoves.find((m) => m.type === 'BID')?.maxBid ?? 0;
     if (draftBid === null || draftBid > maxBid) draftBid = Math.min(3, maxBid);
     box.innerHTML = `
       <h2 class="section-heading">暗標競標港務長</h2>
-      <p class="muted" style="margin-bottom:10px;">最高價者成為本回合港務長（可出 0 到 ${maxBid}）。</p>
+      <p class="muted" style="margin-bottom:10px;">最高價者成為本回合港務長（可出 0 到 ${maxBid}，含可抵押股票額度）。</p>
       <div class="bid-row">
         <input type="number" id="bidInput" min="0" max="${maxBid}" step="1" value="${draftBid}" />
         <button type="button" class="btn-primary" id="submitBidBtn" style="width:auto;flex:1;">送出出價</button>
       </div>
-      <div class="action-btn-row">
-        <button type="button" class="btn-secondary" id="loanBtn">向銀行借款 (+₱12 / 終局 -₱15)</button>
-      </div>
+      ${loanHtml}
     `;
     $('bidInput').addEventListener('input', (e) => {
       draftBid = Math.max(0, Math.min(maxBid, parseInt(e.target.value, 10) || 0));
@@ -643,13 +668,14 @@ function renderActionPanel(view) {
       submitMove({ type: 'BID', bid: Math.max(0, Math.min(maxBid, parseInt($('bidInput').value, 10) || 0)) });
       draftBid = null;
     });
-    $('loanBtn').addEventListener('click', () => submitMove({ type: 'TAKE_LOAN' }));
+    bindLoanControls();
     return;
   }
 
   if (pub.phase === 'HARBOR_MASTER_SETUP') {
     if (!view.isYourTurn) {
-      box.innerHTML = `<h2 class="section-heading">等待港務長整備</h2><p class="muted">港務長正在挑選本回合出航的 3 艘貨船與起點。</p>`;
+      box.innerHTML = `<h2 class="section-heading">等待港務長整備</h2><p class="muted">港務長正在挑選本回合出航的 3 艘貨船與起點。</p>${loanHtml}`;
+      bindLoanControls();
       return;
     }
     const setupMove = view.legalMoves.find((m) => m.type === 'SETUP');
@@ -683,6 +709,7 @@ function renderActionPanel(view) {
         </select>
       </label>
       <button type="button" class="btn-primary" id="submitSetupBtn">確認出航</button>
+      ${loanHtml}
     `;
     box.querySelectorAll('input[name="setupGood"]').forEach((cb) => {
       cb.addEventListener('change', () => {
@@ -724,104 +751,225 @@ function renderActionPanel(view) {
         showToast(`起始位置總和必須是 9（目前 ${sum}）。`);
         return;
       }
+      const stockChoice = draftSetupStock || null;
+      draftSetupStock = '';
       submitMove({
         type: 'SETUP',
         goods: draftSetupGoods,
         positions,
-        buyStock: draftSetupStock || null,
+        buyStock: stockChoice,
       });
     });
+    bindLoanControls();
     return;
   }
 
   if (pub.phase.startsWith('PLACEMENT_')) {
     if (!view.isYourTurn) {
       const activeP = pub.players.find((p) => p.playerId === pub.currentRound?.activePlayerId);
-      box.innerHTML = `<h2 class="section-heading">${PHASE_LABELS[pub.phase]}</h2><p class="muted">等待 ${escapeHtml(activeP?.name || '其他玩家')} 放置棋子。</p>`;
+      box.innerHTML = `<h2 class="section-heading">${PHASE_LABELS[pub.phase] || pub.phase}</h2><p class="muted">等待 ${escapeHtml(activeP?.name || '其他玩家')} 放置棋子。</p>${loanHtml}`;
+      bindLoanControls();
       return;
     }
+    const blindHint = priv.isBlindPassenger
+      ? `<p class="muted" style="color:var(--accent-strong,#b45309);margin-bottom:6px;">偷渡客模式：無現金且無可抵押股票，可免費登上未進港船隻的下一個空位。</p>`
+      : '';
     box.innerHTML = `
-      <h2 class="section-heading">${PHASE_LABELS[pub.phase]}</h2>
-      <p class="muted">直接點擊棋盤上亮起的空位，或將上方木頭人偶拖曳至該格位。</p>
+      <h2 class="section-heading">${PHASE_LABELS[pub.phase] || pub.phase}</h2>
+      ${blindHint}
+      <p class="muted">直接點擊棋盤上亮起的空位，或將上方木頭人偶拖曳至該格位。注意：選擇放棄後本回合剩餘派遣輪皆不可再放棋。</p>
       <div class="action-btn-row">
-        <button type="button" class="btn-secondary" id="passTurnBtn">跳過本輪</button>
-        <button type="button" class="btn-secondary" id="loanBtn">借款 (+₱12)</button>
+        <button type="button" class="btn-secondary" id="passTurnBtn">放棄本回合放棋</button>
       </div>
+      ${loanHtml}
     `;
     $('passTurnBtn').addEventListener('click', () => submitMove({ type: 'PASS' }));
-    $('loanBtn').addEventListener('click', () => submitMove({ type: 'TAKE_LOAN' }));
+    bindLoanControls();
+    return;
+  }
+
+  if (pub.phase === 'PIRATE_BOARDING') {
+    if (!view.isYourTurn) {
+      box.innerHTML = `<h2 class="section-heading">等待海盜登船</h2><p class="muted">第 2 次擲骰有船停在 13 格，海盜正在決定是否免費登船。</p>${loanHtml}`;
+      bindLoanControls();
+      return;
+    }
+    const targets = pub.currentRound.boardingTargets || [];
+    box.innerHTML = `
+      <h2 class="section-heading">海盜登船（免費）</h2>
+      <p class="muted" style="margin-bottom:8px;">可免費登上停在 13 格且有空位的船，或留在海盜船等待第 3 次擲骰掠奪。</p>
+      <label class="field">
+        <span>選擇登船目標</span>
+        <select id="boardGood">${targets.map((g) => `<option value="${g}">${GOODS_META[g].name}（貨值 ₱${GOODS_META[g].cargo}）</option>`).join('')}</select>
+      </label>
+      <div class="action-btn-row">
+        <button type="button" class="btn-primary" id="pirateBoardBtn">免費登船</button>
+        <button type="button" class="btn-secondary" id="pirateStayBtn">留在海盜船</button>
+      </div>
+      ${loanHtml}
+    `;
+    $('pirateBoardBtn').addEventListener('click', () =>
+      submitMove({ type: 'PIRATE_BOARD', decision: 'BOARD', good: $('boardGood').value })
+    );
+    $('pirateStayBtn').addEventListener('click', () => submitMove({ type: 'PIRATE_BOARD', decision: 'STAY' }));
+    bindLoanControls();
     return;
   }
 
   if (pub.phase === 'PILOT_ACTION') {
     if (!view.isYourTurn) {
-      box.innerHTML = `<h2 class="section-heading">等待領航員</h2><p class="muted">領航員正在調整船隻位置。</p>`;
+      box.innerHTML = `<h2 class="section-heading">等待領航員</h2><p class="muted">領航員正在調整未進港船隻的位置（小領航員先、大領航員後）。</p>${loanHtml}`;
+      bindLoanControls();
       return;
     }
     const pm = view.legalMoves.find((m) => m.type === 'PILOT');
     const maxSteps = pm?.maxSteps || 1;
+    const movable = (pm?.goods || []).length
+      ? pm.goods
+      : pub.currentRound.goods
+          .filter((g) => (pub.currentRound.positions[g] ?? 0) < 14)
+          .map((g) => ({ good: g, name: GOODS_META[g].name, pos: pub.currentRound.positions[g] }));
+
+    const boatOptions = movable.map((b) => `<option value="${b.good}">${b.name}（目前 ${b.pos}）</option>`).join('');
+    const splitHtml =
+      maxSteps === 2 && movable.length >= 2
+        ? `<label class="field check-field" style="margin:6px 0;">
+            <input type="checkbox" id="pilotSplitMode" />
+            <span>改為移動 2 艘船各 ±1 格</span>
+          </label>
+          <div id="pilotSecondRow" hidden>
+            <label class="field">
+              <span>第 2 艘船</span>
+              <select id="pilotGood2">${boatOptions}</select>
+            </label>
+            <label class="field">
+              <span>第 2 艘移動</span>
+              <select id="pilotDelta2">
+                <option value="1">+1</option>
+                <option value="-1">-1</option>
+              </select>
+            </label>
+          </div>`
+        : '';
+
     box.innerHTML = `
-      <h2 class="section-heading">領航員調整（±${maxSteps}）</h2>
+      <h2 class="section-heading">${maxSteps === 1 ? '小領航員調整（±1）' : '大領航員調整（±2）'}</h2>
+      <p class="muted" style="margin-bottom:8px;">僅可移動尚未進港的船隻；移動到 14 即立即進港。</p>
       <label class="field">
         <span>選擇船隻</span>
-        <select id="pilotGood">${pub.currentRound.goods.map((g) => `<option value="${g}">${GOODS_META[g].name}（目前 ${pub.currentRound.positions[g]}）</option>`).join('')}</select>
+        <select id="pilotGood">${boatOptions}</select>
       </label>
       <label class="field">
-        <span>移動格數</span>
+        <span id="pilotDeltaLabel">移動格數</span>
         <select id="pilotDelta">
           ${Array.from({ length: maxSteps * 2 + 1 }, (_, i) => i - maxSteps)
             .map((d) => `<option value="${d}" ${d === maxSteps ? 'selected' : ''}>${d > 0 ? `+${d}` : d}</option>`)
             .join('')}
         </select>
       </label>
+      ${splitHtml}
       <button type="button" class="btn-primary" id="submitPilotBtn">執行調整</button>
+      ${loanHtml}
     `;
+
+    const splitCb = $('pilotSplitMode');
+    if (splitCb) {
+      if (movable.length >= 2) $('pilotGood2').value = movable[1].good;
+      splitCb.addEventListener('change', () => {
+        const split = splitCb.checked;
+        $('pilotSecondRow').hidden = !split;
+        $('pilotDelta').innerHTML = split
+          ? `<option value="1" selected>+1</option><option value="-1">-1</option>`
+          : Array.from({ length: maxSteps * 2 + 1 }, (_, i) => i - maxSteps)
+              .map((d) => `<option value="${d}" ${d === maxSteps ? 'selected' : ''}>${d > 0 ? `+${d}` : d}</option>`)
+              .join('');
+      });
+    }
+
     $('submitPilotBtn').addEventListener('click', () => {
+      if (movable.length === 0) {
+        submitMove({ type: 'PILOT', moves: [] });
+        return;
+      }
+      if (splitCb && splitCb.checked) {
+        const g1 = $('pilotGood').value;
+        const d1 = Number($('pilotDelta').value);
+        const g2 = $('pilotGood2').value;
+        const d2 = Number($('pilotDelta2').value);
+        submitMove({ type: 'PILOT', moves: [{ good: g1, delta: d1 }, { good: g2, delta: d2 }] });
+        return;
+      }
       const good = $('pilotGood').value;
       const delta = Number($('pilotDelta').value);
       submitMove({ type: 'PILOT', moves: delta === 0 ? [] : [{ good, delta }] });
     });
+    bindLoanControls();
     return;
   }
 
   if (pub.phase === 'PIRATE_ACTION') {
     if (!view.isYourTurn) {
-      box.innerHTML = `<h2 class="section-heading">等待海盜船長</h2><p class="muted">有船隻停在暗礁第 13 格，海盜正在決定劫船方向。</p>`;
+      box.innerHTML = `<h2 class="section-heading">等待海盜船長</h2><p class="muted">有船隻在第 3 次擲骰停在暗礁第 13 格，海盜正在決定掠奪去向。</p>${loanHtml}`;
+      bindLoanControls();
       return;
     }
     const targets = pub.currentRound.pirateTargets || [];
     box.innerHTML = `
-      <h2 class="section-heading">海盜劫船</h2>
-      <label class="field">
-        <span>目標船隻（13 格）</span>
-        <select id="pirateGood">${targets.map((g) => `<option value="${g}">${GOODS_META[g].name}（貨值 ₱${GOODS_META[g].cargo}）</option>`).join('')}</select>
-      </label>
-      <div class="action-btn-row">
-        <button type="button" class="btn-primary" id="pirateHarborBtn">劫往港口</button>
-        <button type="button" class="btn-secondary" id="pirateShipyardBtn">劫往修船廠</button>
-        <button type="button" class="btn-secondary" id="piratePassBtn">放棄</button>
-      </div>
+      <h2 class="section-heading">海盜掠奪（13 格）</h2>
+      <p class="muted" style="margin-bottom:8px;">海盜將平分所有被掠奪船隻貨值；請為每艘船決定送往港口（漲價）或修船廠（不漲價）。</p>
+      ${targets
+        .map(
+          (g) => `<label class="field">
+            <span>${GOODS_META[g].name}（貨值 ₱${GOODS_META[g].cargo}）</span>
+            <select class="pirate-dec-select" data-good="${g}">
+              <option value="HARBOR">送往港口（漲價）</option>
+              <option value="SHIPYARD">送往修船廠（不漲價）</option>
+            </select>
+          </label>`
+        )
+        .join('')}
+      <button type="button" class="btn-primary" id="pirateConfirmBtn">確認掠奪去向</button>
+      ${loanHtml}
     `;
-    $('pirateHarborBtn').addEventListener('click', () => submitMove({ type: 'PIRATE', good: $('pirateGood').value, decision: 'HARBOR' }));
-    $('pirateShipyardBtn').addEventListener('click', () => submitMove({ type: 'PIRATE', good: $('pirateGood').value, decision: 'SHIPYARD' }));
-    $('piratePassBtn').addEventListener('click', () => submitMove({ type: 'PIRATE', decision: 'PASS' }));
+    $('pirateConfirmBtn').addEventListener('click', () => {
+      const decisions = {};
+      box.querySelectorAll('.pirate-dec-select').forEach((sel) => {
+        decisions[sel.dataset.good] = sel.value;
+      });
+      submitMove({ type: 'PIRATE', decisions });
+    });
+    bindLoanControls();
   }
 }
 
 function renderPlayersList(view) {
   const pub = view.publicState;
+  const priv = view.privateState;
   $('playersList').innerHTML = pub.players
     .map((p) => {
-      const shares = GOOD_IDS.filter((g) => (p.shares[g] || 0) > 0)
-        .map((g) => `${GOODS_META[g].name}${p.shares[g]}`)
-        .join('、');
+      const isMe = Boolean(priv && priv.playerId === p.playerId);
+      const visibleShares = p.shares || (isMe ? priv.myShares : null);
+      let sharesText;
+      if (visibleShares) {
+        const list = GOOD_IDS.filter((g) => (visibleShares[g] || 0) > 0)
+          .map((g) => {
+            const total = visibleShares[g];
+            const m = isMe ? priv.myMortgagedShares?.[g] || 0 : 0;
+            return m > 0 ? `${GOODS_META[g].name}${total}(押${m})` : `${GOODS_META[g].name}${total}`;
+          })
+          .join('、');
+        sharesText = `持股：${list || '無'}`;
+      } else {
+        sharesText = `持股：${p.shareCount ?? 0} 張（隱藏）`;
+      }
       const role = p.isHarborMaster ? ' · 港務長' : p.isBot ? ' · 電腦 AI' : '';
+      const passTag = p.hasPassed ? ' · 已放棄放棋' : '';
       return `<div class="player-row ${p.isActive ? 'is-active' : ''}">
         <div class="player-top">
-          <span class="player-name"><span class="color-dot" style="background:${p.color}"></span>${escapeHtml(p.name)}${role}</span>
+          <span class="player-name"><span class="color-dot" style="background:${p.color}"></span>${escapeHtml(p.name)}${role}${passTag}</span>
           <span class="player-cash">₱${p.cash}</span>
         </div>
-        <div class="player-meta">餘 ${p.meeplesLeft} 棋 · 貸款 ${p.loans} · 持股：${shares || '無'}</div>
+        <div class="player-meta">餘 ${p.meeplesLeft} 棋 · 抵押 ${p.loans} 張 · ${sharesText}</div>
       </div>`;
     })
     .join('');

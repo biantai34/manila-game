@@ -10,10 +10,10 @@ export const HARBOR_LINE = 14;
 export const PRICE_TRACK = Object.freeze([0, 5, 10, 20, 30]);
 
 export const GOODS = Object.freeze({
-  NUTMEG: { id: 'NUTMEG', name: '肉豆蔻', color: '#8B5A2B', seats: [2, 3, 4], cargo: 24 },
-  SILK: { id: 'SILK', name: '絲綢', color: '#1D4E89', seats: [3, 4, 5], cargo: 30 },
-  GINSENG: { id: 'GINSENG', name: '人參', color: '#C9971A', seats: [1, 2, 3], cargo: 18 },
-  JADE: { id: 'JADE', name: '翡翠', color: '#1F7A5A', seats: [3, 4, 5, 5], cargo: 36 },
+  NUTMEG: { id: 'NUTMEG', name: '豆蔻', shortName: '豆', color: '#8B5A2B', seats: [2, 3, 4], cargo: 24 },
+  SILK: { id: 'SILK', name: '絲綢', shortName: '綢', color: '#1D4E89', seats: [3, 4, 5], cargo: 30 },
+  GINSENG: { id: 'GINSENG', name: '人蔘', shortName: '蔘', color: '#C9971A', seats: [1, 2, 3], cargo: 18 },
+  JADE: { id: 'JADE', name: '翡翠', shortName: '玉', color: '#1F7A5A', seats: [3, 4, 5, 5], cargo: 36 },
 });
 export const GOOD_IDS = Object.keys(GOODS);
 
@@ -58,10 +58,118 @@ export function meeplesPerPlayer(playerCount) {
   return playerCount <= 3 ? 4 : 3;
 }
 
+export function totalPlacementCycles(playerCount) {
+  return playerCount <= 3 ? 4 : 3;
+}
+
 export function nextMarketPrice(current) {
   const idx = PRICE_TRACK.indexOf(current);
   if (idx === -1) return PRICE_TRACK[0];
   return PRICE_TRACK[Math.min(PRICE_TRACK.length - 1, idx + 1)];
+}
+
+function emptyGoodMap() {
+  return { NUTMEG: 0, SILK: 0, GINSENG: 0, JADE: 0 };
+}
+
+function ensureMortgagedShares(p) {
+  if (!p.mortgagedShares) {
+    p.mortgagedShares = emptyGoodMap();
+  }
+  return p.mortgagedShares;
+}
+
+export function countTotalShares(p) {
+  if (!p?.shares) return 0;
+  return GOOD_IDS.reduce((sum, gid) => sum + (p.shares[gid] || 0), 0);
+}
+
+export function countMortgagedShares(p) {
+  if (!p) return 0;
+  if (!p.mortgagedShares) return p.loans || 0;
+  return GOOD_IDS.reduce((sum, gid) => sum + (p.mortgagedShares[gid] || 0), 0);
+}
+
+export function countUnmortgagedShares(p) {
+  return Math.max(0, countTotalShares(p) - countMortgagedShares(p));
+}
+
+export function listUnmortgagedGoods(p) {
+  if (!p?.shares) return [];
+  const ms = ensureMortgagedShares(p);
+  return GOOD_IDS.filter((gid) => (p.shares[gid] || 0) - (ms[gid] || 0) > 0);
+}
+
+export function listMortgagedGoods(p) {
+  if (!p) return [];
+  const ms = ensureMortgagedShares(p);
+  return GOOD_IDS.filter((gid) => (ms[gid] || 0) > 0);
+}
+
+export function availableCredit(p) {
+  return countUnmortgagedShares(p) * LOAN_CASH;
+}
+
+export function purchasingPower(p) {
+  return Math.max(0, p?.cash || 0) + availableCredit(p);
+}
+
+function mortgageOneShare(p, preferredGood = null) {
+  const ms = ensureMortgagedShares(p);
+  let target = preferredGood ? String(preferredGood).toUpperCase() : null;
+  if (target) {
+    if (!GOODS[target]) {
+      throw new GameError(400, 'INVALID_STOCK', '無效的股票種類。');
+    }
+    if ((p.shares[target] || 0) - (ms[target] || 0) <= 0) {
+      throw new GameError(400, 'NO_UNMORTGAGED_SHARE', `你沒有未抵押的 ${GOODS[target].name} 股票可供抵押。`);
+    }
+  } else {
+    const avail = listUnmortgagedGoods(p);
+    if (avail.length === 0) {
+      throw new GameError(400, 'NO_UNMORTGAGED_SHARE', '你沒有未抵押的股票可供借款。');
+    }
+    target = avail[0];
+  }
+  ms[target] = (ms[target] || 0) + 1;
+  p.loans = countMortgagedShares(p);
+  p.cash += LOAN_CASH;
+  return target;
+}
+
+function redeemOneShare(p, preferredGood = null) {
+  const ms = ensureMortgagedShares(p);
+  if (p.cash < LOAN_PENALTY) {
+    throw new GameError(400, 'INSUFFICIENT_CASH', `贖回股票需要 ₱${LOAN_PENALTY}（目前現金 ₱${p.cash}）。`);
+  }
+  let target = preferredGood ? String(preferredGood).toUpperCase() : null;
+  if (target) {
+    if (!GOODS[target]) {
+      throw new GameError(400, 'INVALID_STOCK', '無效的股票種類。');
+    }
+    if ((ms[target] || 0) <= 0) {
+      throw new GameError(400, 'NO_MORTGAGED_SHARE', `你沒有已抵押的 ${GOODS[target].name} 股票。`);
+    }
+  } else {
+    const mortgaged = listMortgagedGoods(p);
+    if (mortgaged.length === 0) {
+      throw new GameError(400, 'NO_MORTGAGED_SHARE', '你目前沒有已抵押的股票需要贖回。');
+    }
+    target = mortgaged[0];
+  }
+  ms[target] -= 1;
+  p.loans = countMortgagedShares(p);
+  p.cash -= LOAN_PENALTY;
+  return target;
+}
+
+// ponytail: all shares have identical mortgage/redeem terms (12/15), so auto-mortgaging any unmortgaged share is equivalent to manual choice
+function autoMortgageToCover(p, neededAmount) {
+  const mortgaged = [];
+  while (p.cash < neededAmount && countUnmortgagedShares(p) > 0) {
+    mortgaged.push(mortgageOneShare(p));
+  }
+  return mortgaged;
 }
 
 export function createInitialGameState(roomId) {
@@ -71,9 +179,10 @@ export function createInitialGameState(roomId) {
     phase: 'LOBBY',
     round: 0,
     firstPlayerSeat: 0,
-    marketPrices: { NUTMEG: 0, SILK: 0, GINSENG: 0, JADE: 0 },
+    lastHarborMasterId: null,
+    marketPrices: emptyGoodMap(),
     bankShares: { NUTMEG: 5, SILK: 5, GINSENG: 5, JADE: 5 },
-    players: {}, // playerId -> { cash, color, shares: {...}, loans, meeplesLeft }
+    players: {}, // playerId -> { cash, color, colorName, shares, mortgagedShares, loans, meeplesLeft }
     currentRound: null,
     ledger: [],
     standings: null,
@@ -81,10 +190,11 @@ export function createInitialGameState(roomId) {
   };
 }
 
+// Official rule: deal starting hands from a 12-card deck (3 of each good), never all 20
 function buildInitialShareDeck() {
   const deck = [];
   for (const gid of GOOD_IDS) {
-    for (let i = 0; i < 5; i++) deck.push(gid);
+    for (let i = 0; i < 3; i++) deck.push(gid);
   }
   for (let i = deck.length - 1; i > 0; i--) {
     const j = crypto.randomInt(i + 1);
@@ -120,17 +230,22 @@ function startAuctionRound(state, seats, nowIso) {
     winningBid: 0,
     boughtStock: null,
     goods: [], // 3 chosen good IDs for lanes 0, 1, 2
-    positions: {}, // good -> 0..14+
+    positions: {}, // good -> 0..14
     startPositions: {},
+    arrivedOrder: [], // goods in order of arrival (>= HARBOR_LINE)
     slots: {}, // slotId -> playerId
-    placementCycle: 0, // 1, 2, 3
+    placementCycle: 0, // 1..3 (or 1..4 in 3-player game)
+    passedPlayers: [], // players who passed in placement this round
     turnQueue: [], // playerIds remaining in current placement cycle
     activePlayerId: null,
-    rolls: [], // [{ rollNumber, dice: [d0,d1,d2], before, after, at }]
-    pilotQueue: [], // ['pilot:big', 'pilot:small'] remaining
-    pirateTargets: [], // goods that landed on exact 13 after Roll 2 or Roll 3
-    pirateDecision: null,
-    hijackedGood: null,
+    rolls: [], // [{ rollNumber, dice: [d0,d1,d2], before, after, newlyAt13, at }]
+    boardingTargets: [], // goods that landed on exact 13 after Roll 2
+    pirateBoardingQueue: [], // ['pirate:0', 'pirate:1'] remaining for Roll 2 boarding
+    nextPlacementCycleAfterBoarding: null,
+    pilotQueue: [], // ['pilot:small', 'pilot:big'] remaining
+    pirateTargets: [], // goods that landed on exact 13 after Roll 3
+    pirateDecisions: null, // { [good]: 'HARBOR' | 'SHIPYARD' }
+    hijackedGoods: [], // goods plundered by pirates after Roll 3
     startedAt: nowIso,
   };
   state.lastEvent = {
@@ -154,13 +269,13 @@ export function startGame(state, seats, nowIso) {
     );
   }
   const deck = buildInitialShareDeck();
-  state.marketPrices = { NUTMEG: 0, SILK: 0, GINSENG: 0, JADE: 0 };
+  state.marketPrices = emptyGoodMap();
   state.bankShares = { NUTMEG: 5, SILK: 5, GINSENG: 5, JADE: 5 };
   state.players = {};
 
   for (let i = 0; i < seats.length; i++) {
     const s = seats[i];
-    const shares = { NUTMEG: 0, SILK: 0, GINSENG: 0, JADE: 0 };
+    const shares = emptyGoodMap();
     for (let k = 0; k < 2; k++) {
       const card = deck.pop();
       shares[card] += 1;
@@ -171,12 +286,14 @@ export function startGame(state, seats, nowIso) {
       color: PLAYER_COLORS[i % PLAYER_COLORS.length].hex,
       colorName: PLAYER_COLORS[i % PLAYER_COLORS.length].name,
       shares,
+      mortgagedShares: emptyGoodMap(),
       loans: 0,
       meeplesLeft: meeplesPerPlayer(seats.length),
     };
   }
 
   state.firstPlayerSeat = 0;
+  state.lastHarborMasterId = null;
   state.round = 0;
   state.ledger = [];
   state.standings = null;
@@ -207,32 +324,81 @@ export function getSlotInfo(state, slotId) {
   return null;
 }
 
+function nextOpenBoatSeat(cr, good) {
+  if (!cr || !GOODS[good] || !cr.goods.includes(good)) return null;
+  if ((cr.positions[good] ?? 0) >= HARBOR_LINE) return null;
+  for (let i = 0; i < GOODS[good].seats.length; i++) {
+    if (!cr.slots[`boat:${good}:${i}`]) return i;
+  }
+  return null;
+}
+
+function listStructurallyOpenSlots(state) {
+  const cr = state.currentRound;
+  if (!cr) return [];
+
+  const open = [];
+  // Boats: only non-arrived boats, and only the lowest-cost unoccupied seat
+  for (const good of cr.goods) {
+    const idx = nextOpenBoatSeat(cr, good);
+    if (idx !== null) {
+      const info = getSlotInfo(state, `boat:${good}:${idx}`);
+      if (info) open.push(info);
+    }
+  }
+  for (const slotId of Object.keys(HARBOR_SLOTS)) {
+    if (!cr.slots[slotId]) open.push(getSlotInfo(state, slotId));
+  }
+  for (const slotId of Object.keys(SHIPYARD_SLOTS)) {
+    if (!cr.slots[slotId]) open.push(getSlotInfo(state, slotId));
+  }
+  // Pirates: captain (pirate:0) must be filled before crew (pirate:1)
+  if (!cr.slots['pirate:0']) {
+    open.push(getSlotInfo(state, 'pirate:0'));
+  } else if (!cr.slots['pirate:1']) {
+    open.push(getSlotInfo(state, 'pirate:1'));
+  }
+  for (const slotId of ['pilot:small', 'pilot:big', 'insurance:0']) {
+    if (!cr.slots[slotId]) open.push(getSlotInfo(state, slotId));
+  }
+  return open;
+}
+
 export function listOpenSlotsForPlayer(state, playerId) {
   const cr = state.currentRound;
   const p = state.players[playerId];
   if (!cr || !p || p.meeplesLeft <= 0) return [];
 
-  const allIds = [];
-  for (const good of cr.goods) {
-    const g = GOODS[good];
-    for (let i = 0; i < g.seats.length; i++) {
-      allIds.push(`boat:${good}:${i}`);
-    }
-  }
-  allIds.push(...Object.keys(HARBOR_SLOTS));
-  allIds.push(...Object.keys(SHIPYARD_SLOTS));
-  allIds.push(...Object.keys(SHORE_SLOTS));
+  const structural = listStructurallyOpenSlots(state);
+  if (structural.length === 0) return [];
 
-  const open = [];
-  for (const slotId of allIds) {
-    if (cr.slots[slotId]) continue;
-    const info = getSlotInfo(state, slotId);
-    if (!info) continue;
-    if (info.cost <= p.cash) {
-      open.push(info);
+  const credit = availableCredit(p);
+  const power = purchasingPower(p);
+  const isBlindPassenger = p.cash === 0 && credit === 0;
+
+  if (isBlindPassenger) {
+    const out = [];
+    for (const info of structural) {
+      if (info.kind === 'BOAT') {
+        out.push({ ...info, effectiveCost: 0, blindPassenger: true });
+      } else if (info.cost === 0) {
+        out.push({ ...info, effectiveCost: 0, blindPassenger: false });
+      }
     }
+    return out;
   }
-  return open;
+
+  const minCost = Math.min(...structural.map((s) => s.cost));
+  if (power < minCost) {
+    // Official rule: if cash + credit < cheapest open slot, may take cheapest slot by paying all remaining cash
+    return structural
+      .filter((s) => s.cost === minCost)
+      .map((s) => ({ ...s, effectiveCost: p.cash, allInFallback: true }));
+  }
+
+  return structural
+    .filter((s) => s.cost <= p.cash)
+    .map((s) => ({ ...s, effectiveCost: s.cost }));
 }
 
 function buildClockwiseOrderFrom(seats, startPlayerId) {
@@ -249,7 +415,8 @@ function computeStandings(state, seats) {
   const rows = seats.map((s) => {
     const p = state.players[s.id];
     const stockValue = GOOD_IDS.reduce((sum, gid) => sum + (p.shares[gid] || 0) * state.marketPrices[gid], 0);
-    const loanDebt = (p.loans || 0) * LOAN_PENALTY;
+    const mortgagedCount = countMortgagedShares(p);
+    const loanDebt = mortgagedCount * LOAN_PENALTY;
     const netWorth = p.cash + stockValue - loanDebt;
     return {
       playerId: s.id,
@@ -261,9 +428,10 @@ function computeStandings(state, seats) {
       isBot: Boolean(s.is_bot),
       cash: p.cash,
       stockValue,
-      loans: p.loans,
+      loans: mortgagedCount,
       loanDebt,
       shares: { ...p.shares },
+      mortgagedShares: { ...ensureMortgagedShares(p) },
       netWorth,
     };
   });
@@ -296,6 +464,16 @@ function resolveAuction(state, seats, nowIso) {
   }
 
   const winningBid = Math.max(0, bestBid);
+  if (winningBid === 0 && state.lastHarborMasterId) {
+    const prevHm = seats.find((s) => s.id === state.lastHarborMasterId);
+    if (prevHm) winner = prevHm;
+  }
+  const winnerPlayer = state.players[winner.id];
+  if (winnerPlayer.cash < winningBid) {
+    autoMortgageToCover(winnerPlayer, winningBid);
+  }
+  winnerPlayer.cash -= winningBid;
+
   cr.harborMasterId = winner.id;
   cr.winningBid = winningBid;
   cr.revealedBids = seats.map((s) => ({
@@ -304,7 +482,6 @@ function resolveAuction(state, seats, nowIso) {
     bid: cr.bids[s.id]?.bid ?? 0,
     won: s.id === winner.id,
   }));
-  state.players[winner.id].cash -= winningBid;
 
   state.phase = 'HARBOR_MASTER_SETUP';
   cr.activePlayerId = winner.id;
@@ -318,6 +495,13 @@ function resolveAuction(state, seats, nowIso) {
   };
 }
 
+function markArrived(cr, good) {
+  cr.positions[good] = HARBOR_LINE;
+  if (!cr.arrivedOrder.includes(good)) {
+    cr.arrivedOrder.push(good);
+  }
+}
+
 function executeRoll(state, rollNumber, nowIso) {
   const cr = state.currentRound;
   const dice = deriveRollDice(cr.serverSeed, state.roomId, cr.round, cr.publicSalt, rollNumber);
@@ -327,13 +511,26 @@ function executeRoll(state, rollNumber, nowIso) {
 
   for (let i = 0; i < cr.goods.length; i++) {
     const good = cr.goods[i];
-    const nextPos = cr.positions[good] + dice[i];
-    cr.positions[good] = nextPos;
-    after[good] = nextPos;
-    if (rollNumber >= 2 && nextPos === 13 && !cr.pirateTargets.includes(good)) {
-      newlyAt13.push(good);
-      cr.pirateTargets.push(good);
+    if (cr.positions[good] >= HARBOR_LINE) {
+      after[good] = cr.positions[good];
+      continue;
     }
+    const rawNext = cr.positions[good] + dice[i];
+    if (rawNext >= HARBOR_LINE) {
+      markArrived(cr, good);
+    } else {
+      cr.positions[good] = rawNext;
+      if (rawNext === 13) {
+        newlyAt13.push(good);
+      }
+    }
+    after[good] = cr.positions[good];
+  }
+
+  if (rollNumber === 2) {
+    cr.boardingTargets = [...newlyAt13];
+  } else if (rollNumber === 3) {
+    cr.pirateTargets = [...newlyAt13];
   }
 
   cr.rolls.push({ rollNumber, dice, before, after, newlyAt13, at: nowIso });
@@ -350,8 +547,9 @@ function executeRoll(state, rollNumber, nowIso) {
 function startPlacementCycle(state, seats, cycle) {
   const cr = state.currentRound;
   cr.placementCycle = cycle;
+  const passed = new Set(cr.passedPlayers || []);
   const ordered = buildClockwiseOrderFrom(seats, cr.harborMasterId).filter(
-    (pid) => state.players[pid].meeplesLeft > 0
+    (pid) => state.players[pid].meeplesLeft > 0 && !passed.has(pid)
   );
   cr.turnQueue = ordered;
   if (ordered.length === 0) {
@@ -362,35 +560,91 @@ function startPlacementCycle(state, seats, cycle) {
   return true;
 }
 
-function advanceAfterPlacementCycle(state, seats, nowIso) {
+function getBoardable13Goods(cr) {
+  return (cr.boardingTargets || []).filter(
+    (g) => cr.positions[g] === 13 && nextOpenBoatSeat(cr, g) !== null
+  );
+}
+
+function startPirateBoardingOrNextCycle(state, seats, nextCycle, nowIso) {
   const cr = state.currentRound;
-  if (cr.placementCycle === 1) {
-    executeRoll(state, 1, nowIso);
-    if (!startPlacementCycle(state, seats, 2)) {
-      executeRoll(state, 2, nowIso);
-      return startPilotOrRoll3(state, seats, nowIso);
-    }
+  const boardable = getBoardable13Goods(cr);
+  const queue = ['pirate:0', 'pirate:1'].filter((slotId) => Boolean(cr.slots[slotId]));
+
+  if (boardable.length > 0 && queue.length > 0) {
+    cr.pirateBoardingQueue = queue;
+    cr.nextPlacementCycleAfterBoarding = nextCycle;
+    state.phase = 'PIRATE_BOARDING';
+    cr.activePlayerId = cr.slots[queue[0]];
+    state.lastEvent = {
+      type: 'PIRATE_BOARDING_TURN',
+      round: cr.round,
+      slotId: queue[0],
+      playerId: cr.activePlayerId,
+      targets: boardable,
+      at: nowIso,
+    };
     return;
   }
-  if (cr.placementCycle === 2) {
-    executeRoll(state, 2, nowIso);
-    if (!startPlacementCycle(state, seats, 3)) {
-      return startPilotOrRoll3(state, seats, nowIso);
-    }
-    return;
-  }
-  if (cr.placementCycle === 3) {
+
+  cr.boardingTargets = [];
+  cr.pirateBoardingQueue = [];
+  cr.nextPlacementCycleAfterBoarding = null;
+  if (!startPlacementCycle(state, seats, nextCycle)) {
     return startPilotOrRoll3(state, seats, nowIso);
   }
 }
 
+function advanceAfterPlacementCycle(state, seats, nowIso) {
+  const cr = state.currentRound;
+  const isThreePlayer = seats.length <= 3;
+
+  if (isThreePlayer) {
+    // 3 players: P1 -> P2 -> Roll 1 -> P3 -> Roll 2 -> (Boarding) -> P4 -> Pilot -> Roll 3
+    if (cr.placementCycle === 1) {
+      if (startPlacementCycle(state, seats, 2)) return;
+      // Nobody left for P2; proceed to Roll 1 -> P3
+      executeRoll(state, 1, nowIso);
+      if (startPlacementCycle(state, seats, 3)) return;
+      executeRoll(state, 2, nowIso);
+      return startPirateBoardingOrNextCycle(state, seats, 4, nowIso);
+    }
+    if (cr.placementCycle === 2) {
+      executeRoll(state, 1, nowIso);
+      if (startPlacementCycle(state, seats, 3)) return;
+      executeRoll(state, 2, nowIso);
+      return startPirateBoardingOrNextCycle(state, seats, 4, nowIso);
+    }
+    if (cr.placementCycle === 3) {
+      executeRoll(state, 2, nowIso);
+      return startPirateBoardingOrNextCycle(state, seats, 4, nowIso);
+    }
+    return startPilotOrRoll3(state, seats, nowIso);
+  }
+
+  // 4-5 players: P1 -> Roll 1 -> P2 -> Roll 2 -> (Boarding) -> P3 -> Pilot -> Roll 3
+  if (cr.placementCycle === 1) {
+    executeRoll(state, 1, nowIso);
+    if (startPlacementCycle(state, seats, 2)) return;
+    executeRoll(state, 2, nowIso);
+    return startPirateBoardingOrNextCycle(state, seats, 3, nowIso);
+  }
+  if (cr.placementCycle === 2) {
+    executeRoll(state, 2, nowIso);
+    return startPirateBoardingOrNextCycle(state, seats, 3, nowIso);
+  }
+  return startPilotOrRoll3(state, seats, nowIso);
+}
+
 function startPilotOrRoll3(state, seats, nowIso) {
   const cr = state.currentRound;
+  const movableGoods = cr.goods.filter((g) => cr.positions[g] < HARBOR_LINE);
+  // Official rule: small pilot acts FIRST, then big pilot
   const pilotQueue = [];
-  if (cr.slots['pilot:big']) pilotQueue.push('pilot:big');
   if (cr.slots['pilot:small']) pilotQueue.push('pilot:small');
+  if (cr.slots['pilot:big']) pilotQueue.push('pilot:big');
 
-  if (pilotQueue.length > 0) {
+  if (pilotQueue.length > 0 && movableGoods.length > 0) {
     cr.pilotQueue = pilotQueue;
     state.phase = 'PILOT_ACTION';
     cr.activePlayerId = cr.slots[pilotQueue[0]];
@@ -410,18 +664,29 @@ function startPilotOrRoll3(state, seats, nowIso) {
 
 function startPirateOrSettle(state, seats, nowIso) {
   const cr = state.currentRound;
-  const captainId = cr.slots['pirate:0'] || cr.slots['pirate:1'] || null;
-  const validTargets = cr.pirateTargets.filter((g) => cr.positions[g] === 13);
-  cr.pirateTargets = validTargets;
+  const targets = (cr.pirateTargets || []).filter((g) => cr.positions[g] === 13);
+  cr.pirateTargets = targets;
 
-  if (captainId && validTargets.length > 0) {
+  const pirates = [cr.slots['pirate:0'], cr.slots['pirate:1']].filter(Boolean);
+
+  if (targets.length > 0 && pirates.length === 0) {
+    // Official rule: if no pirates on pirate ship, boats on 13 enter the harbor normally
+    for (const g of targets) {
+      markArrived(cr, g);
+    }
+    return settleRound(state, seats, nowIso);
+  }
+
+  if (targets.length > 0 && pirates.length > 0) {
+    const captainId = cr.slots['pirate:0'] || cr.slots['pirate:1'];
+    cr.hijackedGoods = [...targets];
     state.phase = 'PIRATE_ACTION';
     cr.activePlayerId = captainId;
     state.lastEvent = {
       type: 'PIRATE_TURN',
       round: cr.round,
       captainId,
-      targets: validTargets,
+      targets,
       at: nowIso,
     };
     return;
@@ -443,6 +708,8 @@ function settleRound(state, seats, nowIso) {
   const arrivedGoods = [];
   const sunkGoods = [];
   const priceChanges = {};
+  const hijackedSet = new Set(cr.hijackedGoods || []);
+  const pirates = [cr.slots['pirate:0'], cr.slots['pirate:1']].filter(Boolean);
 
   for (const good of cr.goods) {
     const pos = cr.positions[good];
@@ -453,12 +720,10 @@ function settleRound(state, seats, nowIso) {
       state.marketPrices[good] = after;
       priceChanges[good] = { before, after };
 
-      // Split cargo payout among crew (or pirates if hijacked)
-      if (cr.hijackedGood === good) {
-        const pirates = [cr.slots['pirate:0'], cr.slots['pirate:1']].filter(Boolean);
+      if (hijackedSet.has(good)) {
         if (pirates.length > 0) {
           const share = Math.floor(GOODS[good].cargo / pirates.length);
-          for (const pid of pirates) addPay(pid, share, `劫船分贓 ${GOODS[good].name}`);
+          for (const pid of pirates) addPay(pid, share, `海盜掠奪 ${GOODS[good].name}`);
         }
       } else {
         const crew = [];
@@ -473,12 +738,9 @@ function settleRound(state, seats, nowIso) {
       }
     } else {
       sunkGoods.push(good);
-      if (cr.hijackedGood === good) {
-        const pirates = [cr.slots['pirate:0'], cr.slots['pirate:1']].filter(Boolean);
-        if (pirates.length > 0) {
-          const share = Math.floor(GOODS[good].cargo / pirates.length);
-          for (const pid of pirates) addPay(pid, share, `劫船奪貨 ${GOODS[good].name}`);
-        }
+      if (hijackedSet.has(good) && pirates.length > 0) {
+        const share = Math.floor(GOODS[good].cargo / pirates.length);
+        for (const pid of pirates) addPay(pid, share, `海盜掠奪 ${GOODS[good].name}`);
       }
     }
   }
@@ -491,22 +753,31 @@ function settleRound(state, seats, nowIso) {
     }
   }
 
-  // Shipyard A/B/C & Insurance liability
-  let totalShipyardPayout = 0;
+  // Shipyard A/B/C payouts to occupants AND full insurance liability (occupied + unoccupied)
+  let totalShipyardLiability = 0;
   for (const [slotId, def] of Object.entries(SHIPYARD_SLOTS)) {
-    const pid = cr.slots[slotId];
-    if (pid && sunkGoods.length >= def.minBoats) {
-      addPay(pid, def.payout, def.label);
-      totalShipyardPayout += def.payout;
+    if (sunkGoods.length >= def.minBoats) {
+      totalShipyardLiability += def.payout;
+      const pid = cr.slots[slotId];
+      if (pid) {
+        addPay(pid, def.payout, def.label);
+      }
     }
   }
 
   const insurerId = cr.slots['insurance:0'];
   let insurancePaid = 0;
-  if (insurerId && totalShipyardPayout > 0) {
-    // Pay out from insurer's cash (including any other gains? Use current cash down to 0)
-    const available = Math.max(0, state.players[insurerId].cash + (payouts[insurerId]?.delta || 0));
-    insurancePaid = Math.min(totalShipyardPayout, available);
+  let insuranceAutoMortgaged = 0;
+  if (insurerId && totalShipyardLiability > 0) {
+    const insurer = state.players[insurerId];
+    const roundGains = payouts[insurerId]?.delta || 0;
+    // Insurer receives this round's other payouts first, then must mortgage shares if still short
+    while (insurer.cash + roundGains < totalShipyardLiability && countUnmortgagedShares(insurer) > 0) {
+      mortgageOneShare(insurer);
+      insuranceAutoMortgaged += 1;
+    }
+    const available = Math.max(0, insurer.cash + roundGains);
+    insurancePaid = Math.min(totalShipyardLiability, available);
     addPay(insurerId, -insurancePaid, '保險理賠');
   }
 
@@ -534,17 +805,19 @@ function settleRound(state, seats, nowIso) {
     harborMasterId: cr.harborMasterId,
     harborMasterName: hmSeat?.name || '',
     winningBid: cr.winningBid,
-    boughtStock: cr.boughtStock,
+    boughtStock: cr.boughtStock ? { bought: true, price: cr.boughtStock.price } : null,
     goods: [...cr.goods],
     startPositions: { ...cr.startPositions },
     endPositions: { ...cr.positions },
     arrivedGoods,
     sunkGoods,
-    hijackedGood: cr.hijackedGood,
-    pirateDecision: cr.pirateDecision,
+    hijackedGoods: [...cr.hijackedGoods],
+    pirateDecisions: cr.pirateDecisions,
     rolls: cr.rolls,
     priceChanges,
+    insuranceLiability: totalShipyardLiability,
     insurancePaid,
+    insuranceAutoMortgaged,
     results: seatSummary,
     settledAt: nowIso,
   };
@@ -563,6 +836,7 @@ function settleRound(state, seats, nowIso) {
       at: nowIso,
     };
   } else {
+    state.lastHarborMasterId = cr.harborMasterId;
     state.firstPlayerSeat = (state.firstPlayerSeat + 1) % seats.length;
     startAuctionRound(state, seats, nowIso);
     state.lastEvent = {
@@ -588,28 +862,49 @@ export function isPlayerTurn(state, playerId) {
 }
 
 export function computeLegalMoves(state, seats, playerId) {
-  if (!isPlayerTurn(state, playerId)) return [];
+  if (!playerId || state.status !== 'IN_PROGRESS' || !state.currentRound) return [];
   const cr = state.currentRound;
   const p = state.players[playerId];
-  const moves = [];
+  if (!p) return [];
 
-  // Player can take a bank loan anytime on their turn
-  const loanMove = {
-    type: 'TAKE_LOAN',
-    cashGain: LOAN_CASH,
-    endPenalty: LOAN_PENALTY,
-    exampleAction: { type: 'TAKE_LOAN' },
-  };
+  const moves = [];
+  const unmortgagedGoods = listUnmortgagedGoods(p);
+  const mortgagedGoods = listMortgagedGoods(p);
+  const loanMoves = [];
+
+  if (unmortgagedGoods.length > 0) {
+    loanMoves.push({
+      type: 'TAKE_LOAN',
+      cashGain: LOAN_CASH,
+      endPenalty: LOAN_PENALTY,
+      unmortgagedGoods,
+      exampleAction: { type: 'TAKE_LOAN', good: unmortgagedGoods[0] },
+    });
+  }
+  if (mortgagedGoods.length > 0 && p.cash >= LOAN_PENALTY) {
+    loanMoves.push({
+      type: 'REDEEM_LOAN',
+      cost: LOAN_PENALTY,
+      mortgagedGoods,
+      exampleAction: { type: 'REDEEM_LOAN', good: mortgagedGoods[0] },
+    });
+  }
+
+  if (!isPlayerTurn(state, playerId)) {
+    return loanMoves;
+  }
 
   if (state.phase === 'AUCTION') {
-    const maxBid = Math.max(0, p.cash);
+    const maxBid = purchasingPower(p);
     moves.push({
       type: 'BID',
       minBid: 0,
       maxBid,
+      cash: p.cash,
+      availableCredit: availableCredit(p),
       exampleAction: { type: 'BID', bid: Math.min(3, maxBid) },
     });
-    moves.push(loanMove);
+    moves.push(...loanMoves);
     return moves;
   }
 
@@ -632,7 +927,7 @@ export function computeLegalMoves(state, seats, playerId) {
         positions: { JADE: 3, SILK: 3, NUTMEG: 3 },
       },
     });
-    moves.push(loanMove);
+    moves.push(...loanMoves);
     return moves;
   }
 
@@ -640,34 +935,75 @@ export function computeLegalMoves(state, seats, playerId) {
     const openSlots = listOpenSlotsForPlayer(state, playerId);
     moves.push({
       type: 'PLACE',
-      slots: openSlots.map((s) => ({ slotId: s.id, label: s.label, cost: s.cost, kind: s.kind })),
+      slots: openSlots.map((s) => ({
+        slotId: s.id,
+        label: s.label,
+        cost: s.effectiveCost ?? s.cost,
+        baseCost: s.cost,
+        kind: s.kind,
+        blindPassenger: Boolean(s.blindPassenger),
+        allInFallback: Boolean(s.allInFallback),
+      })),
       exampleAction: openSlots[0] ? { type: 'PLACE', slotId: openSlots[0].id } : { type: 'PASS' },
     });
     moves.push({ type: 'PASS', exampleAction: { type: 'PASS' } });
-    moves.push(loanMove);
+    moves.push(...loanMoves);
+    return moves;
+  }
+
+  if (state.phase === 'PIRATE_BOARDING') {
+    const targets = getBoardable13Goods(cr).map((g) => ({
+      good: g,
+      name: GOODS[g].name,
+      nextSeatIndex: nextOpenBoatSeat(cr, g),
+    }));
+    moves.push({
+      type: 'PIRATE_BOARD',
+      slotId: cr.pirateBoardingQueue[0],
+      targets,
+      decisions: ['BOARD', 'STAY'],
+      exampleAction: targets[0]
+        ? { type: 'PIRATE_BOARD', decision: 'BOARD', good: targets[0].good }
+        : { type: 'PIRATE_BOARD', decision: 'STAY' },
+    });
+    moves.push(...loanMoves);
     return moves;
   }
 
   if (state.phase === 'PILOT_ACTION') {
     const slotId = cr.pilotQueue[0];
     const maxSteps = SHORE_SLOTS[slotId]?.maxSteps || 1;
+    const movable = cr.goods
+      .filter((g) => cr.positions[g] < HARBOR_LINE)
+      .map((g) => ({ good: g, name: GOODS[g].name, pos: cr.positions[g] }));
     moves.push({
       type: 'PILOT',
       slotId,
       maxSteps,
-      goods: cr.goods.map((g) => ({ good: g, pos: cr.positions[g] })),
-      exampleAction: { type: 'PILOT', moves: [{ good: cr.goods[0], delta: maxSteps }] },
+      goods: movable,
+      exampleAction: movable[0]
+        ? { type: 'PILOT', moves: [{ good: movable[0].good, delta: maxSteps }] }
+        : { type: 'PILOT', moves: [] },
     });
+    moves.push(...loanMoves);
     return moves;
   }
 
   if (state.phase === 'PIRATE_ACTION') {
+    const targets = cr.pirateTargets.map((g) => ({
+      good: g,
+      name: GOODS[g].name,
+      cargo: GOODS[g].cargo,
+    }));
+    const exampleDecisions = {};
+    for (const t of targets) exampleDecisions[t.good] = 'HARBOR';
     moves.push({
       type: 'PIRATE',
-      targets: cr.pirateTargets.map((g) => ({ good: g, name: GOODS[g].name, cargo: GOODS[g].cargo })),
-      decisions: ['HARBOR', 'SHIPYARD', 'PASS'],
-      exampleAction: { type: 'PIRATE', good: cr.pirateTargets[0], decision: 'HARBOR' },
+      targets,
+      decisions: ['HARBOR', 'SHIPYARD'],
+      exampleAction: { type: 'PIRATE', decisions: exampleDecisions },
     });
+    moves.push(...loanMoves);
     return moves;
   }
 
@@ -689,15 +1025,23 @@ export function applyMove(state, seats, playerId, rawAction, nowIso) {
   const p = state.players[playerId];
   const type = String(rawAction.type || '').toUpperCase();
 
-  // Bank loan available anytime on player's turn
-  if (type === 'TAKE_LOAN') {
-    if (!isPlayerTurn(state, playerId)) {
-      throw new GameError(403, 'NOT_YOUR_TURN', '目前不是你的回合，無法借款。');
-    }
-    p.cash += LOAN_CASH;
-    p.loans += 1;
+  // Official rule: mortgage / redeem shares anytime during the game
+  if (type === 'TAKE_LOAN' || type === 'MORTGAGE_SHARE') {
+    const good = mortgageOneShare(p, rawAction.good || null);
     state.lastEvent = { type: 'LOAN_TAKEN', round: cr.round, playerId, at: nowIso };
-    return { state, summary: { kind: 'LOAN_TAKEN', round: cr.round, cash: p.cash, loans: p.loans } };
+    return {
+      state,
+      summary: { kind: 'LOAN_TAKEN', round: cr.round, good, cash: p.cash, loans: p.loans },
+    };
+  }
+
+  if (type === 'REDEEM_LOAN' || type === 'REDEEM_SHARE') {
+    const good = redeemOneShare(p, rawAction.good || null);
+    state.lastEvent = { type: 'LOAN_REDEEMED', round: cr.round, playerId, at: nowIso };
+    return {
+      state,
+      summary: { kind: 'LOAN_REDEEMED', round: cr.round, good, cash: p.cash, loans: p.loans },
+    };
   }
 
   if (state.phase === 'AUCTION') {
@@ -707,10 +1051,10 @@ export function applyMove(state, seats, playerId, rawAction, nowIso) {
     if (Object.prototype.hasOwnProperty.call(cr.bids, playerId)) {
       throw new GameError(409, 'ALREADY_ACTED', '你已完成競標，請等待其他玩家。');
     }
-    const maxBid = Math.max(0, p.cash);
+    const maxBid = purchasingPower(p);
     const bid = rawAction.bid;
     if (!Number.isInteger(bid) || bid < 0 || bid > maxBid) {
-      throw new GameError(400, 'INVALID_BID', `出價必須是 0 到 ${maxBid} 之間的整數。`);
+      throw new GameError(400, 'INVALID_BID', `出價必須是 0 到 ${maxBid} 之間的整數（含可抵押借款額度）。`);
     }
     cr.bids[playerId] = { bid, at: nowIso };
     if (Object.keys(cr.bids).length === seats.length) {
@@ -766,7 +1110,7 @@ export function applyMove(state, seats, playerId, rawAction, nowIso) {
       }
       const price = Math.max(5, state.marketPrices[buyStock]);
       if (p.cash < price) {
-        throw new GameError(400, 'INSUFFICIENT_CASH', `現金不足，購買 ${GOODS[buyStock].name} 股票需要 ₱${price}。`);
+        throw new GameError(400, 'INSUFFICIENT_CASH', `現金不足，購買 ${GOODS[buyStock].name} 股票需要 ₱${price}（可先抵押股票借款）。`);
       }
       p.cash -= price;
       p.shares[buyStock] += 1;
@@ -783,7 +1127,7 @@ export function applyMove(state, seats, playerId, rawAction, nowIso) {
       round: cr.round,
       goods: [...cr.goods],
       positions: { ...cr.positions },
-      boughtStock: cr.boughtStock,
+      boughtStock: cr.boughtStock ? { bought: true, price: cr.boughtStock.price } : null,
       at: nowIso,
     };
     return { state, summary: { kind: 'SETUP_DONE', round: cr.round } };
@@ -810,11 +1154,33 @@ export function applyMove(state, seats, playerId, rawAction, nowIso) {
       if (p.meeplesLeft <= 0) {
         throw new GameError(400, 'NO_MEEPLES', '你本回合的棋子已經放完了。');
       }
-      if (p.cash < info.cost) {
-        throw new GameError(400, 'INSUFFICIENT_CASH', `現金不足，${info.label} 需要 ₱${info.cost}。`);
+
+      // Enforce arrived lock & slot ordering
+      if (info.kind === 'BOAT') {
+        if (cr.positions[info.good] >= HARBOR_LINE) {
+          throw new GameError(400, 'BOAT_ALREADY_ARRIVED', `${GOODS[info.good].name} 已經進港，無法再派遣手下。`);
+        }
+        const expectedSeat = nextOpenBoatSeat(cr, info.good);
+        if (info.seatIndex !== expectedSeat) {
+          throw new GameError(
+            400,
+            'INVALID_SLOT_ORDER',
+            `船位必須從最便宜的空位依序填滿（請先選 ${GOODS[info.good].name} 船位 ${expectedSeat + 1}）。`
+          );
+        }
+      }
+      if (slotId === 'pirate:1' && !cr.slots['pirate:0']) {
+        throw new GameError(400, 'INVALID_SLOT_ORDER', '海盜船必須先站滿「海盜船長」格位。');
       }
 
-      p.cash -= info.cost;
+      const allowed = listOpenSlotsForPlayer(state, playerId);
+      const match = allowed.find((s) => s.id === slotId);
+      if (!match) {
+        throw new GameError(400, 'INSUFFICIENT_CASH', `現金不足或無法選擇 ${info.label}（需要 ₱${info.cost}）。`);
+      }
+
+      const paid = match.effectiveCost ?? info.cost;
+      p.cash -= paid;
       p.meeplesLeft -= 1;
       cr.slots[slotId] = playerId;
 
@@ -828,11 +1194,16 @@ export function applyMove(state, seats, playerId, rawAction, nowIso) {
         playerId,
         slotId,
         label: info.label,
-        cost: info.cost,
+        cost: paid,
+        blindPassenger: Boolean(match.blindPassenger),
         at: nowIso,
       };
-      summary = { kind: 'MEEPLE_PLACED', round: cr.round, slotId };
+      summary = { kind: 'MEEPLE_PLACED', round: cr.round, slotId, cost: paid };
     } else {
+      // Official rule: once passed, player cannot place for the rest of this round
+      if (!cr.passedPlayers.includes(playerId)) {
+        cr.passedPlayers.push(playerId);
+      }
       state.lastEvent = { type: 'PLAYER_PASSED', round: cr.round, playerId, at: nowIso };
       summary = { kind: 'PLAYER_PASSED', round: cr.round };
     }
@@ -844,6 +1215,67 @@ export function applyMove(state, seats, playerId, rawAction, nowIso) {
       advanceAfterPlacementCycle(state, seats, nowIso);
     }
     return { state, summary };
+  }
+
+  if (state.phase === 'PIRATE_BOARDING') {
+    if (cr.activePlayerId !== playerId) {
+      throw new GameError(403, 'NOT_YOUR_TURN', '目前等待海盜決定是否登船。');
+    }
+    if (type !== 'PIRATE_BOARD') {
+      throw new GameError(400, 'WRONG_ACTION_TYPE', '目前是「海盜登船」階段，請送出 type: "PIRATE_BOARD"。');
+    }
+
+    const currentSlot = cr.pirateBoardingQueue[0];
+    const decision = String(rawAction.decision || 'STAY').toUpperCase();
+    if (decision !== 'BOARD' && decision !== 'STAY') {
+      throw new GameError(400, 'INVALID_DECISION', 'decision 必須是 BOARD 或 STAY。');
+    }
+
+    let boardedGood = null;
+    if (decision === 'BOARD') {
+      const good = String(rawAction.good || '').toUpperCase();
+      const boardable = getBoardable13Goods(cr);
+      if (!boardable.includes(good)) {
+        throw new GameError(400, 'INVALID_TARGET', '請選擇停在第 13 格且有空位的船隻登船。');
+      }
+      const seatIdx = nextOpenBoatSeat(cr, good);
+      delete cr.slots[currentSlot];
+      cr.slots[`boat:${good}:${seatIdx}`] = playerId;
+      boardedGood = good;
+
+      // Official rule: if pirate captain boards a boat, pirate crew is promoted to captain
+      if (currentSlot === 'pirate:0' && cr.slots['pirate:1']) {
+        cr.slots['pirate:0'] = cr.slots['pirate:1'];
+        delete cr.slots['pirate:1'];
+        if (cr.pirateBoardingQueue[1] === 'pirate:1') {
+          cr.pirateBoardingQueue[1] = 'pirate:0';
+        }
+      }
+    }
+
+    cr.pirateBoardingQueue.shift();
+    const remainingBoardable = getBoardable13Goods(cr);
+    if (cr.pirateBoardingQueue.length > 0 && remainingBoardable.length > 0) {
+      cr.activePlayerId = cr.slots[cr.pirateBoardingQueue[0]];
+      state.lastEvent = {
+        type: 'PIRATE_BOARDING_TURN',
+        round: cr.round,
+        slotId: cr.pirateBoardingQueue[0],
+        playerId: cr.activePlayerId,
+        targets: remainingBoardable,
+        at: nowIso,
+      };
+    } else {
+      const nextCycle = cr.nextPlacementCycleAfterBoarding;
+      cr.boardingTargets = [];
+      cr.pirateBoardingQueue = [];
+      cr.nextPlacementCycleAfterBoarding = null;
+      if (!startPlacementCycle(state, seats, nextCycle)) {
+        startPilotOrRoll3(state, seats, nowIso);
+      }
+    }
+
+    return { state, summary: { kind: 'PIRATE_BOARD_RESOLVED', round: cr.round, decision, good: boardedGood } };
   }
 
   if (state.phase === 'PILOT_ACTION') {
@@ -864,6 +1296,9 @@ export function applyMove(state, seats, playerId, rawAction, nowIso) {
       if (!cr.goods.includes(good)) {
         throw new GameError(400, 'INVALID_GOOD', `${good} 本回合並未出航。`);
       }
+      if (cr.positions[good] >= HARBOR_LINE) {
+        throw new GameError(400, 'BOAT_ALREADY_ARRIVED', `${GOODS[good].name} 已經進港，領航員無法再移動它。`);
+      }
       if (!Number.isInteger(delta) || Math.abs(delta) > maxSteps) {
         throw new GameError(400, 'INVALID_DELTA', `移動格數必須是 -${maxSteps} 到 +${maxSteps} 的整數。`);
       }
@@ -873,16 +1308,34 @@ export function applyMove(state, seats, playerId, rawAction, nowIso) {
       throw new GameError(400, 'TOO_MANY_STEPS', `總移動步數不能超過 ${maxSteps} 格。`);
     }
 
+    const deltasByGood = {};
     for (const mv of moves) {
       const good = String(mv.good).toUpperCase();
-      const delta = Number(mv.delta);
-      cr.positions[good] = Math.max(0, Math.min(HARBOR_LINE, cr.positions[good] + delta));
+      deltasByGood[good] = (deltasByGood[good] || 0) + Number(mv.delta);
+    }
+    for (const [good, delta] of Object.entries(deltasByGood)) {
+      const nextPos = Math.max(0, cr.positions[good] + delta);
+      if (nextPos >= HARBOR_LINE) {
+        // Immediately enters harbor; subsequent big pilot cannot move it
+        markArrived(cr, good);
+      } else {
+        cr.positions[good] = nextPos;
+      }
     }
 
     cr.pilotQueue.shift();
-    if (cr.pilotQueue.length > 0) {
+    const stillMovable = cr.goods.some((g) => cr.positions[g] < HARBOR_LINE);
+    if (cr.pilotQueue.length > 0 && stillMovable) {
       cr.activePlayerId = cr.slots[cr.pilotQueue[0]];
+      state.lastEvent = {
+        type: 'PILOT_TURN',
+        round: cr.round,
+        slotId: cr.pilotQueue[0],
+        playerId: cr.activePlayerId,
+        at: nowIso,
+      };
     } else {
+      cr.pilotQueue = [];
       executeRoll(state, 3, nowIso);
       startPirateOrSettle(state, seats, nowIso);
     }
@@ -891,31 +1344,47 @@ export function applyMove(state, seats, playerId, rawAction, nowIso) {
 
   if (state.phase === 'PIRATE_ACTION') {
     if (cr.activePlayerId !== playerId) {
-      throw new GameError(403, 'NOT_YOUR_TURN', '目前等待海盜船長決定是否劫船。');
+      throw new GameError(403, 'NOT_YOUR_TURN', '目前等待海盜船長決定被掠奪船隻去向。');
     }
     if (type !== 'PIRATE') {
-      throw new GameError(400, 'WRONG_ACTION_TYPE', '目前是「海盜劫船」階段，請送出 type: "PIRATE"。');
+      throw new GameError(400, 'WRONG_ACTION_TYPE', '目前是「海盜掠奪」階段，請送出 type: "PIRATE"。');
     }
-    const decision = String(rawAction.decision || 'PASS').toUpperCase();
-    if (!['HARBOR', 'SHIPYARD', 'PASS'].includes(decision)) {
-      throw new GameError(400, 'INVALID_DECISION', 'decision 必須是 HARBOR、SHIPYARD 或 PASS。');
-    }
-    if (decision !== 'PASS') {
-      const good = String(rawAction.good || '').toUpperCase();
-      if (!cr.pirateTargets.includes(good)) {
-        throw new GameError(400, 'INVALID_TARGET', '請選擇停留在 13 格的海盜目標船隻。');
+
+    const targets = cr.pirateTargets;
+    let decisionsMap = null;
+
+    if (rawAction.decisions && typeof rawAction.decisions === 'object') {
+      decisionsMap = {};
+      for (const g of targets) {
+        const d = String(rawAction.decisions[g] || '').toUpperCase();
+        if (d !== 'HARBOR' && d !== 'SHIPYARD') {
+          throw new GameError(400, 'INVALID_DECISION', `必須為每艘停在 13 格的船指定 HARBOR 或 SHIPYARD（缺少 ${GOODS[g].name}）。`);
+        }
+        decisionsMap[g] = d;
       }
-      cr.hijackedGood = good;
-      cr.pirateDecision = { good, decision };
-      if (decision === 'HARBOR') {
-        cr.positions[good] = HARBOR_LINE;
+    } else if (targets.length === 1) {
+      const good = String(rawAction.good || targets[0]).toUpperCase();
+      const d = String(rawAction.decision || '').toUpperCase();
+      if (good !== targets[0]) {
+        throw new GameError(400, 'INVALID_TARGET', '請選擇停留在 13 格的被掠奪船隻。');
       }
+      if (d !== 'HARBOR' && d !== 'SHIPYARD') {
+        throw new GameError(400, 'INVALID_DECISION', '海盜船長必須決定該船進 HARBOR（港口）或 SHIPYARD（修船廠），不可放棄。');
+      }
+      decisionsMap = { [good]: d };
     } else {
-      cr.pirateDecision = { decision: 'PASS' };
+      throw new GameError(400, 'INVALID_DECISION', '有多艘船停在 13 格，請以 decisions 物件為每艘船指定 HARBOR 或 SHIPYARD。');
+    }
+
+    cr.pirateDecisions = decisionsMap;
+    for (const [good, dec] of Object.entries(decisionsMap)) {
+      if (dec === 'HARBOR') {
+        markArrived(cr, good);
+      }
     }
 
     const ledgerEntry = settleRound(state, seats, nowIso);
-    return { state, summary: { kind: 'PIRATE_RESOLVED', round: ledgerEntry.round, decision } };
+    return { state, summary: { kind: 'PIRATE_RESOLVED', round: ledgerEntry.round, decisions: decisionsMap } };
   }
 
   throw new GameError(409, 'UNKNOWN_PHASE', `未知階段：${state.phase}`);
@@ -923,12 +1392,16 @@ export function applyMove(state, seats, playerId, rawAction, nowIso) {
 
 export function buildView(roomRow, state, seats, talkRows, callerSeatId = null) {
   const cr = state.currentRound;
+  const isFinished = state.status === 'FINISHED';
+
   const playersPublic = seats.map((s) => {
     const p = state.players[s.id];
     const hasActed =
       state.phase === 'AUCTION' && cr
         ? Object.prototype.hasOwnProperty.call(cr.bids, s.id)
         : false;
+    const shareCount = p ? countTotalShares(p) : 0;
+    const loans = p ? countMortgagedShares(p) : 0;
     return {
       playerId: s.id,
       seatIndex: s.seat_index,
@@ -938,9 +1411,11 @@ export function buildView(roomRow, state, seats, talkRows, callerSeatId = null) 
       color: p ? p.color : PLAYER_COLORS[s.seat_index % PLAYER_COLORS.length].hex,
       colorName: p ? p.colorName : PLAYER_COLORS[s.seat_index % PLAYER_COLORS.length].name,
       cash: p ? p.cash : STARTING_CASH,
-      shares: p ? { ...p.shares } : { NUTMEG: 0, SILK: 0, GINSENG: 0, JADE: 0 },
-      loans: p ? p.loans : 0,
+      shareCount,
+      shares: isFinished && p ? { ...p.shares } : null,
+      loans,
       meeplesLeft: p ? p.meeplesLeft : meeplesPerPlayer(seats.length),
+      hasPassed: Boolean(cr && (cr.passedPlayers || []).includes(s.id)),
       isFirstPlayer: state.status === 'IN_PROGRESS' && s.seat_index === (cr ? cr.firstPlayerSeat : state.firstPlayerSeat),
       isHarborMaster: Boolean(cr && cr.harborMasterId === s.id),
       isActive: Boolean(cr && (state.phase === 'AUCTION' ? !hasActed : cr.activePlayerId === s.id)),
@@ -958,18 +1433,23 @@ export function buildView(roomRow, state, seats, talkRows, callerSeatId = null) 
         revealedBids: cr.revealedBids,
         harborMasterId: cr.harborMasterId,
         winningBid: cr.harborMasterId ? cr.winningBid : null,
-        boughtStock: cr.boughtStock,
+        boughtStock: cr.boughtStock ? { bought: true, price: cr.boughtStock.price } : null,
         goods: [...cr.goods],
         positions: { ...cr.positions },
         startPositions: { ...cr.startPositions },
+        arrivedOrder: [...(cr.arrivedOrder || [])],
         slots: { ...cr.slots },
         placementCycle: cr.placementCycle,
+        totalPlacementCycles: totalPlacementCycles(seats.length),
+        passedPlayers: [...(cr.passedPlayers || [])],
         activePlayerId: cr.activePlayerId,
         rolls: cr.rolls,
+        boardingTargets: getBoardable13Goods(cr),
+        pirateBoardingQueue: [...(cr.pirateBoardingQueue || [])],
         pilotQueue: [...cr.pilotQueue],
         pirateTargets: [...cr.pirateTargets],
-        pirateDecision: cr.pirateDecision,
-        hijackedGood: cr.hijackedGood,
+        pirateDecisions: cr.pirateDecisions,
+        hijackedGoods: [...(cr.hijackedGoods || [])],
       }
     : null;
 
@@ -1026,12 +1506,21 @@ export function buildView(roomRow, state, seats, talkRows, callerSeatId = null) 
   if (callerSeatId) {
     const callerSeat = seats.find((s) => s.id === callerSeatId);
     if (callerSeat) {
+      const p = state.players[callerSeatId];
       privateState = {
         playerId: callerSeat.id,
         seatIndex: callerSeat.seat_index,
         name: callerSeat.name,
         inviteCode: roomRow.invite_code || null,
         myBid: cr && cr.bids[callerSeatId] ? cr.bids[callerSeatId].bid : null,
+        myShares: p ? { ...p.shares } : emptyGoodMap(),
+        myMortgagedShares: p ? { ...ensureMortgagedShares(p) } : emptyGoodMap(),
+        unmortgagedCount: p ? countUnmortgagedShares(p) : 0,
+        mortgagedCount: p ? countMortgagedShares(p) : 0,
+        availableCredit: p ? availableCredit(p) : 0,
+        purchasingPower: p ? purchasingPower(p) : 0,
+        isBlindPassenger: Boolean(p && p.cash === 0 && availableCredit(p) === 0),
+        myBoughtStock: cr && cr.harborMasterId === callerSeatId ? cr.boughtStock : null,
       };
       legalMoves = computeLegalMoves(state, seats, callerSeatId);
       yourTurn = isPlayerTurn(state, callerSeatId);

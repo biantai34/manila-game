@@ -1,0 +1,276 @@
+<!doctype html>
+<html lang="zh-Hant">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>馬尼拉 MANILA</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=Noto+Sans+TC:wght@400;500;700&family=Noto+Serif+TC:wght@600;700;900&display=swap" rel="stylesheet" />
+  <link rel="stylesheet" href="/styles.css?v=4" />
+</head>
+<body>
+  <header class="topbar" id="topbar">
+    <a class="wordmark" href="/" id="homeLink">
+      <svg class="brand-mark" width="22" height="22" viewBox="0 0 24 24" aria-hidden="true">
+        <path d="M12 2.5L20 12L12 21.5L4 12Z" fill="none" stroke="currentColor" stroke-width="1.8"/>
+        <path d="M12 6.5V17.5M7 12H17" stroke="currentColor" stroke-width="1.5"/>
+        <circle cx="12" cy="12" r="2.2" fill="currentColor"/>
+      </svg>
+      <span>馬尼拉 MANILA</span>
+    </a>
+
+    <div class="topbar-meta" id="topbarMeta" hidden>
+      <span id="metaRoom">房間 —</span>
+      <span class="meta-sep">·</span>
+      <span id="metaRound">回合 0</span>
+      <span class="meta-sep">·</span>
+      <span id="metaPhase">大廳等待中</span>
+    </div>
+
+    <div class="topbar-actions">
+      <button type="button" class="text-btn" id="openRulesBtn">規則</button>
+      <button type="button" class="text-btn" id="openVerifyBtn" hidden>驗證骰子</button>
+    </div>
+  </header>
+
+  <main class="shell">
+    <!-- LOBBY VIEW -->
+    <section class="lobby" id="lobbyView">
+      <div class="hero-stage" id="heroStage">
+        <img class="hero-img" src="/assets/hero-manila.jpg" alt="馬尼拉灣木船載滿肉豆蔻、絲綢、人參與翡翠" />
+        <div class="hero-overlay">
+          <h1 class="display-title">馬尼拉 MANILA</h1>
+          <p class="hero-sub">好友與電腦 AI 同桌航運博弈，在風浪與暗礁之間賭上一船貨。</p>
+        </div>
+      </div>
+
+      <div class="lobby-grid" id="entryForms">
+        <!-- Open Tables Lounge -->
+        <section class="panel tables-panel">
+          <div class="tables-head">
+            <h2 class="section-heading">開放中的牌桌</h2>
+            <button type="button" class="text-btn" id="refreshTablesBtn">重新整理</button>
+          </div>
+          <label class="field">
+            <span>你的稱呼</span>
+            <input type="text" id="lobbyNickname" maxlength="24" placeholder="輸入你的暱稱即可快速入座" />
+          </label>
+          <div class="open-tables-list" id="openTablesList">
+            <p class="muted">正在載入牌桌…</p>
+          </div>
+        </section>
+
+        <!-- Create Table Card -->
+        <form class="panel" id="createRoomForm">
+          <h2 class="section-heading">開新牌桌</h2>
+          <label class="field">
+            <span>你的稱呼</span>
+            <input type="text" id="createPlayerName" maxlength="24" placeholder="例如：好倫" required />
+          </label>
+          <label class="field">
+            <span>房間名稱</span>
+            <input type="text" id="createRoomName" maxlength="24" value="馬尼拉港口局" />
+          </label>
+          <label class="field">
+            <span>人數上限</span>
+            <div class="segmented" role="radiogroup" aria-label="人數上限">
+              <label><input type="radio" name="maxPlayers" value="3" /><span>3 人</span></label>
+              <label><input type="radio" name="maxPlayers" value="4" checked /><span>4 人</span></label>
+              <label><input type="radio" name="maxPlayers" value="5" /><span>5 人</span></label>
+            </div>
+          </label>
+          <label class="field">
+            <span>房主通行碼</span>
+            <input type="password" id="createHostPasscode" maxlength="64" placeholder="輸入房主通行碼" autocomplete="off" required />
+          </label>
+          <label class="field check-field">
+            <input type="checkbox" id="createIsPrivate" />
+            <span>設為私密房（需邀請碼）</span>
+          </label>
+          <button type="submit" class="btn-primary">建立並入座</button>
+        </form>
+      </div>
+
+      <!-- WAITING ROOM -->
+      <div class="waiting-room" id="waitingRoom" hidden>
+        <div class="waiting-main panel">
+          <div class="waiting-head">
+            <div>
+              <h2 class="section-heading" id="waitingRoomTitle">牌桌準備中</h2>
+              <p class="muted" id="waitingRoomSub">房號：</p>
+            </div>
+            <button type="button" class="text-btn" id="leaveRoomBtn">返回大廳</button>
+          </div>
+
+          <div class="seat-list" id="lobbySeatList"></div>
+
+          <div class="waiting-actions">
+            <button type="button" class="btn-primary" id="startGameBtn">開始對局</button>
+            <button type="button" class="btn-secondary" id="addBotBtn">加入電腦 AI</button>
+          </div>
+          <p class="muted hint-line" id="waitingHint">至少 3 位玩家即可開局。</p>
+        </div>
+
+        <aside class="waiting-invite panel">
+          <h2 class="section-heading">邀請好友</h2>
+          <div class="invite-block">
+            <span class="field-label" id="inviteHelpLabel">好友點開連結就能直接入座</span>
+            <div class="copy-row">
+              <input type="text" id="humanInviteInput" readonly />
+              <button type="button" class="btn-compact" id="copyHumanInviteBtn">複製邀請連結</button>
+            </div>
+          </div>
+          <p class="muted" id="waitingPrivacyNote">這是一張公開牌桌，空間內的朋友也可以直接從大廳點擊入座。</p>
+        </aside>
+      </div>
+    </section>
+
+    <!-- GAME BOARD VIEW -->
+    <section class="game-layout" id="gameView" hidden>
+      <!-- Left: Interactive Painted Board -->
+      <div class="board-stage">
+        <div class="turn-banner" id="turnBanner" hidden>
+          <span class="turn-banner-title" id="turnBannerTitle">輪到你行動</span>
+          <span class="turn-banner-desc" id="turnBannerDesc">請點擊或拖曳木頭人偶到棋盤亮起的空位。</span>
+        </div>
+
+        <!-- Dice & Meeple Tray Strip -->
+        <div class="board-hud">
+          <div class="dice-strip" id="diceStrip">
+            <span class="hud-label">最新擲骰</span>
+            <div class="dice-balls" id="diceBalls">
+              <span class="muted">等待出航</span>
+            </div>
+          </div>
+
+          <div class="meeple-tray" id="meepleTray">
+            <span class="hud-label">你的棋子</span>
+            <div class="tray-pieces" id="trayPieces"></div>
+          </div>
+        </div>
+
+        <!-- Interactive 3:4 Manila Bay Painted Board -->
+        <div class="board-canvas-wrap">
+          <div class="board-canvas" id="boardCanvas" aria-label="馬尼拉經典互動棋盤">
+            <img class="board-bg" src="/assets/board-map.jpg" alt="" draggable="false" />
+
+            <!-- Wave Track Guide (0..13 + 14 Harbor) -->
+            <div class="track-labels" id="trackLabels" aria-hidden="true"></div>
+
+            <!-- Upper-Left Piers: Harbor A/B/C -->
+            <div class="zone-group harbor-zone" id="harborZone"></div>
+
+            <!-- Upper-Right Piers: Shipyard A/B/C -->
+            <div class="zone-group shipyard-zone" id="shipyardZone"></div>
+
+            <!-- Center 3 Sea Lanes with Gliding Boats -->
+            <div class="lanes-layer" id="lanesLayer"></div>
+
+            <!-- Lower-Left Shore: Pirate Boat & Pilots -->
+            <div class="zone-group left-shore-zone" id="leftShoreZone"></div>
+
+            <!-- Lower-Right Shore: Insurance & Black Market Price Track -->
+            <div class="zone-group right-shore-zone" id="rightShoreZone">
+              <div id="insuranceSlotHost"></div>
+              <div class="market-board" id="marketBoard"></div>
+            </div>
+          </div>
+        </div>
+
+        <!-- Final Standings -->
+        <section class="panel standings-panel" id="standingsPanel" hidden>
+          <h2 class="section-heading">最終淨資產結算</h2>
+          <table class="data-table">
+            <thead>
+              <tr>
+                <th>名次</th>
+                <th>船長</th>
+                <th>現金</th>
+                <th>股票總值</th>
+                <th>貸款罰金</th>
+                <th>總淨資產</th>
+              </tr>
+            </thead>
+            <tbody id="standingsBody"></tbody>
+          </table>
+          <div class="waiting-actions">
+            <button type="button" class="btn-primary" id="newGameBtn">回到大廳開新局</button>
+          </div>
+        </section>
+      </div>
+
+      <!-- Right: Controls, Players, Talk & Ledger -->
+      <aside class="side-column">
+        <!-- Contextual Action Panel -->
+        <section class="panel action-panel" id="actionPanel">
+          <div id="actionPanelContent"></div>
+        </section>
+
+        <!-- Player Cards -->
+        <section class="panel players-panel">
+          <h2 class="section-heading">船長與持股</h2>
+          <div class="players-list" id="playersList"></div>
+        </section>
+
+        <!-- Talk & Ledger Drawer -->
+        <section class="drawer-box">
+          <div class="drawer-tabs" role="tablist">
+            <button type="button" role="tab" class="tab-btn active" id="tabTalkBtn" aria-selected="true">場內對話</button>
+            <button type="button" role="tab" class="tab-btn" id="tabLedgerBtn" aria-selected="false">航運帳本</button>
+          </div>
+          <div class="drawer-pane" id="talkPane">
+            <div class="talk-list" id="talkList"></div>
+            <form class="talk-form" id="talkForm">
+              <input type="text" id="talkInput" maxlength="280" placeholder="放話或心理戰（每階段限 2 則）" />
+              <button type="submit" class="btn-compact">送出</button>
+            </form>
+          </div>
+          <div class="drawer-pane" id="ledgerPane" hidden>
+            <div class="ledger-list" id="ledgerList"></div>
+          </div>
+        </section>
+      </aside>
+    </section>
+  </main>
+
+  <!-- Rules Modal -->
+  <dialog class="modal" id="rulesModal">
+    <div class="modal-head">
+      <h2 class="section-heading">經典馬尼拉規則速覽</h2>
+      <button type="button" class="text-btn" data-close="rulesModal">關閉</button>
+    </div>
+    <div class="modal-body">
+      <p>起始每人 ₱30 與 2 張隨機股票。每回合先暗標競標港務長，由港務長挑選 3 艘船出航並設定起點（0 到 5，總和 9），接著進行三輪輪流放棋與三輪擲骰。</p>
+      <table class="data-table">
+        <thead>
+          <tr><th>貨物</th><th>船位成本</th><th>進港總貨值</th></tr>
+        </thead>
+        <tbody>
+          <tr><td>肉豆蔻</td><td>2 / 3 / 4</td><td>₱24</td></tr>
+          <tr><td>絲綢</td><td>3 / 4 / 5</td><td>₱30</td></tr>
+          <tr><td>人參</td><td>1 / 2 / 3</td><td>₱18</td></tr>
+          <tr><td>翡翠</td><td>3 / 4 / 5 / 5</td><td>₱36</td></tr>
+        </tbody>
+      </table>
+      <p>船隻抵達 14 格以上進港，船員平分貨值並推升該貨物股價（0 → 5 → 10 → 20 → 30）。未達 14 格進入修船廠。任一貨物股價達到 30 後，該回合結束計算最終淨資產：現金 + 股票總值 − 未還貸款 × 15。</p>
+    </div>
+  </dialog>
+
+  <!-- Commit-Reveal Verifier Modal -->
+  <dialog class="modal" id="verifyModal">
+    <div class="modal-head">
+      <h2 class="section-heading">公平性驗證（Commit-Reveal）</h2>
+      <button type="button" class="text-btn" data-close="verifyModal">關閉</button>
+    </div>
+    <div class="modal-body">
+      <p>每回合開標前鎖定 SHA-256(serverSeed)，結算後揭露 serverSeed 與 publicSalt，可直接於本地重新驗證全部 3 次擲骰。</p>
+      <div id="verifyResultsList" class="verify-list"></div>
+    </div>
+  </dialog>
+
+  <div class="toast" id="toast" role="status" aria-live="polite" hidden></div>
+
+  <script type="module" src="/app.js?v=4"></script>
+</body>
+</html>

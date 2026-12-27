@@ -1,0 +1,14 @@
+{
+  "name": "manila-hidden-tides",
+  "version": "1.0.0",
+  "description": "MANILA: Hidden Tides multiplayer Human + AI Agent board game MVP",
+  "type": "module",
+  "private": true,
+  "scripts": {
+    "start": "node --no-warnings server/index.js",
+    "test": "node --no-warnings --test test/game.test.js"
+  },
+  "engines": {
+    "node": ">=22.0.0"
+  }
+}

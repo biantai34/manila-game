@@ -377,15 +377,9 @@ export function listOpenSlotsForPlayer(state, playerId) {
   const isBlindPassenger = p.cash === 0 && credit === 0;
 
   if (isBlindPassenger) {
-    const out = [];
-    for (const info of structural) {
-      if (info.kind === 'BOAT') {
-        out.push({ ...info, effectiveCost: 0, blindPassenger: true });
-      } else if (info.cost === 0) {
-        out.push({ ...info, effectiveCost: 0, blindPassenger: false });
-      }
-    }
-    return out;
+    return structural
+      .filter((info) => info.kind === 'BOAT')
+      .map((info) => ({ ...info, effectiveCost: 0, blindPassenger: true }));
   }
 
   const minCost = Math.min(...structural.map((s) => s.cost));

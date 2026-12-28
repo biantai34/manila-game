@@ -433,21 +433,38 @@ describe('Official Manila rules engine unit tests', () => {
     assert.equal(p2.loans, 1);
     assert.equal(p2.cash, 39);
 
-    // Blind passenger: p1 has 0 cash and all shares mortgaged -> free boat boarding, no shore slots (except cost 0)
+    // Blind passenger: p1 has 0 cash and all shares mortgaged -> free boat boarding only (no shore/insurance slots)
     const p1 = state.players.p1;
     applyMove(state, seats, 'p1', { type: 'TAKE_LOAN' }, NOW);
     applyMove(state, seats, 'p1', { type: 'TAKE_LOAN' }, NOW);
     p1.cash = 0;
 
-    // Cannot take paid shore slot
+    const p1PlaceSlots = computeLegalMoves(state, seats, 'p1').find((m) => m.type === 'PLACE').slots;
+    assert.ok(p1PlaceSlots.length > 0);
+    assert.ok(p1PlaceSlots.every((s) => s.kind === 'BOAT' && s.blindPassenger === true));
+    assert.ok(!p1PlaceSlots.some((s) => s.slotId === 'insurance:0'));
+
+    // Cannot take paid shore slot or cost-0 insurance slot as blind passenger
     assert.throws(
       () => applyMove(state, seats, 'p1', { type: 'PLACE', slotId: 'harbor:A' }, NOW),
+      (err) => err.code === 'INSUFFICIENT_CASH'
+    );
+    assert.throws(
+      () => applyMove(state, seats, 'p1', { type: 'PLACE', slotId: 'insurance:0' }, NOW),
       (err) => err.code === 'INSUFFICIENT_CASH'
     );
     // Can board boat:JADE:0 for free!
     applyMove(state, seats, 'p1', { type: 'PLACE', slotId: 'boat:JADE:0' }, NOW);
     assert.equal(p1.cash, 0);
     assert.equal(state.currentRound.slots['boat:JADE:0'], 'p1');
+
+    // Normal insurance placement still works for non-blind player p2 (+10 bonus immediately)
+    assert.equal(state.currentRound.activePlayerId, 'p2');
+    const p2PlaceSlots = computeLegalMoves(state, seats, 'p2').find((m) => m.type === 'PLACE').slots;
+    assert.ok(p2PlaceSlots.some((s) => s.slotId === 'insurance:0'));
+    applyMove(state, seats, 'p2', { type: 'PLACE', slotId: 'insurance:0' }, NOW);
+    assert.equal(state.currentRound.slots['insurance:0'], 'p2');
+    assert.equal(p2.cash, 49);
   });
 
   test('pilot order is small -> big, cannot move arrived boats, pushing to 14 locks boat', () => {

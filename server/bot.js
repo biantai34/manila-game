@@ -1,4 +1,11 @@
-import { GOODS, GOOD_IDS, listOpenSlotsForPlayer } from './game-engine.js';
+import {
+  GOODS,
+  GOOD_IDS,
+  HARBOR_LINE,
+  countUnmortgagedShares,
+  listOpenSlotsForPlayer,
+  listUnmortgagedGoods,
+} from './game-engine.js';
 
 const BOT_NAMES = ['海鷗船長', '黑胡椒阿福', '礁岩林姐', '老舵手陳伯', '南風小周'];
 
@@ -48,6 +55,11 @@ export function decideBotMove(state, seats, botSeat) {
     if (cr.activePlayerId !== botSeat.id) return null;
     const open = listOpenSlotsForPlayer(state, botSeat.id);
     if (open.length === 0) {
+      // If broke on cash but still has unmortgaged shares and meeples, mortgage a share
+      if (p.meeplesLeft > 0 && countUnmortgagedShares(p) > 0) {
+        const goods = listUnmortgagedGoods(p);
+        return { action: { type: 'TAKE_LOAN', good: goods[0] } };
+      }
       return { action: { type: 'PASS' } };
     }
     // Simple EV heuristic
@@ -56,25 +68,43 @@ export function decideBotMove(state, seats, botSeat) {
     return { action: { type: 'PLACE', slotId: best.id } };
   }
 
+  if (state.phase === 'PIRATE_BOARDING') {
+    if (cr.activePlayerId !== botSeat.id) return null;
+    const boardable = (cr.boardingTargets || []).filter((g) => {
+      if (cr.positions[g] !== 13) return false;
+      return GOODS[g].seats.some((_, idx) => !cr.slots[`boat:${g}:${idx}`]);
+    });
+    if (boardable.length === 0) {
+      return { action: { type: 'PIRATE_BOARD', decision: 'STAY' } };
+    }
+    // Board the highest-cargo boat at 13 (safe arrival on roll 3)
+    const best = [...boardable].sort((a, b) => GOODS[b].cargo - GOODS[a].cargo)[0];
+    return { action: { type: 'PIRATE_BOARD', decision: 'BOARD', good: best } };
+  }
+
   if (state.phase === 'PILOT_ACTION') {
     if (cr.activePlayerId !== botSeat.id) return null;
     const slotId = cr.pilotQueue[0];
     const maxSteps = slotId === 'pilot:big' ? 2 : 1;
-    // Push the boat the bot has a seat on forward, or push another forward
-    const myBoat = cr.goods.find((g) =>
+    const movable = cr.goods.filter((g) => cr.positions[g] < HARBOR_LINE);
+    if (movable.length === 0) {
+      return { action: { type: 'PILOT', moves: [] } };
+    }
+    const myBoat = movable.find((g) =>
       Array.from({ length: GOODS[g].seats.length }).some((_, i) => cr.slots[`boat:${g}:${i}`] === botSeat.id)
     );
-    const target = myBoat || cr.goods[0];
+    const target = myBoat || movable[0];
     return { action: { type: 'PILOT', moves: [{ good: target, delta: maxSteps }] } };
   }
 
   if (state.phase === 'PIRATE_ACTION') {
     if (cr.activePlayerId !== botSeat.id) return null;
-    if (cr.pirateTargets.length === 0) {
-      return { action: { type: 'PIRATE', decision: 'PASS' } };
+    const decisions = {};
+    for (const g of cr.pirateTargets) {
+      // Send to harbor if bot owns shares in this good, otherwise 70% harbor / 30% shipyard
+      decisions[g] = (p.shares[g] || 0) > 0 || Math.random() < 0.7 ? 'HARBOR' : 'SHIPYARD';
     }
-    const best = [...cr.pirateTargets].sort((a, b) => GOODS[b].cargo - GOODS[a].cargo)[0];
-    return { action: { type: 'PIRATE', good: best, decision: 'HARBOR' } };
+    return { action: { type: 'PIRATE', decisions } };
   }
 
   return null;
@@ -82,19 +112,20 @@ export function decideBotMove(state, seats, botSeat) {
 
 function scoreSlot(state, slot) {
   const cr = state.currentRound;
+  const cost = slot.effectiveCost ?? slot.cost;
   if (slot.kind === 'BOAT') {
     const pos = cr.positions[slot.good] ?? 0;
     const cargo = GOODS[slot.good].cargo;
-    return cargo * 0.3 + pos * 1.5 - slot.cost * 1.4 + Math.random() * 4;
+    return cargo * 0.3 + pos * 1.5 - cost * 1.4 + Math.random() * 4;
   }
   if (slot.kind === 'HARBOR') {
     const avgPos = cr.goods.reduce((s, g) => s + (cr.positions[g] || 0), 0) / 3;
-    return avgPos * 0.9 - slot.cost + (slot.id === 'harbor:A' ? 6 : 2) + Math.random() * 3;
+    return avgPos * 0.9 - cost + (slot.id === 'harbor:A' ? 6 : 2) + Math.random() * 3;
   }
   if (slot.kind === 'SHIPYARD') {
-    return 4 - slot.cost + (slot.id === 'shipyard:A' ? 4 : 1) + Math.random() * 3;
+    return 4 - cost + (slot.id === 'shipyard:A' ? 4 : 1) + Math.random() * 3;
   }
-  if (slot.kind === 'INSURANCE') return 7 + Math.random() * 2;
+  if (slot.kind === 'INSURANCE') return 3 + Math.random() * 2;
   if (slot.kind === 'PILOT') return 4 + Math.random() * 3;
   if (slot.kind === 'PIRATE') return 3 + Math.random() * 3;
   return Math.random();
